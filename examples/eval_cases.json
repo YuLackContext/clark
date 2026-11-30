@@ -1,0 +1,10 @@
+{
+  "cases": [
+    { "id": "expense_risk", "query": "报销 App 现在最大的风险是什么？", "expected_project": "expense-app", "required_patterns": ["审批接口"], "max_bytes": 3000 },
+    { "id": "expense_ocr_decision", "query": "报销的发票识别为什么不自研？", "expected_project": "expense-app", "required_patterns": ["第三方 OCR"], "max_bytes": 3000 },
+    { "id": "expense_schedule", "query": "报销改版什么时候提测和灰度", "expected_project": "expense-app", "required_patterns": ["12-09 提测"], "max_bytes": 3000 },
+    { "id": "person_route", "query": "张三在跟什么事", "required_patterns": ["财务"], "max_bytes": 3000 },
+    { "id": "search_eval", "query": "搜索 v2 上线前评测要补什么", "expected_project": "search-v2", "required_patterns": ["1000 条"], "forbidden_patterns": ["OCR"], "max_bytes": 3000 },
+    { "id": "ocr_judgment", "query": "OCR 成功率没达标应该怎么判断", "expected_project": "expense-app", "required_thought_patterns": ["产品兜底"], "max_bytes": 3000 }
+  ]
+}

@@ -1,0 +1,246 @@
+#!/usr/bin/env -S node --no-warnings
+"use strict";
+
+// Pull Feishu/Lark messages and docs through lark-cli and write them as Clark
+// `source` records (JSON Lines). It only indexes where things are; deciding
+// which messages carry a fact is the agent's job, after it reads the batch.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { clarkHome } = require("../../lib/config");
+
+const LARK = process.env.CLARK_LARK_CLI || "lark-cli";
+const SUMMARY_CHARS = 500;
+const MAX_PAGES = 50;
+
+const HELP = `clark-lark — 用 lark-cli 把飞书消息和文档整理成 Clark 的来源记录
+
+用法:
+  clark-lark chat --chat-id oc_a[,oc_b] [--since auto|7d|2026-11-20] [--project ID] [--out FILE]
+  clark-lark doc  --doc 文档链接[,链接] [--project ID] [--title 标题] [--out FILE]
+
+  --since auto   默认。从上次拉到的位置继续；第一次拉最近 7 天
+  --out FILE     写到文件；不给就输出到屏幕。只有写文件成功才会记下拉取位置
+
+输出每行一个 {"type":"source", ...}，用 clark import FILE 导入。
+需要先装好 lark-cli 并登录：lark-cli auth login
+`;
+
+class LarkError extends Error {}
+const fail = (message) => {
+  throw new LarkError(message);
+};
+
+function parseArgs(argv) {
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) positional.push(arg);
+    else if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) flags[arg.slice(2)] = true;
+    else flags[arg.slice(2)] = argv[(i += 1)];
+  }
+  return { flags, positional };
+}
+
+function list(value) {
+  return typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];
+}
+
+function callLark(args, context) {
+  const result = spawnSync(LARK, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (result.error) {
+    if (result.error.code === "ENOENT") fail(`找不到 ${LARK}。先安装 lark-cli 并执行 lark-cli auth login`);
+    fail(`${context}: ${result.error.message}`);
+  }
+  let json;
+  try {
+    json = JSON.parse(String(result.stdout || "").trim());
+  } catch {
+    fail(`${context}: lark-cli 没有返回 JSON（退出码 ${result.status}）: ${(result.stderr || result.stdout || "").slice(0, 600)}`);
+  }
+  if (json.ok === false || result.status !== 0) {
+    fail(`${context}: ${json.error?.message || (result.stderr || "").slice(0, 600) || `退出码 ${result.status}`}`);
+  }
+  return json;
+}
+
+// Message content arrives as markup (<at>, <a>, rich-text JSON). Keep the words.
+function plainText(content) {
+  let value = content ?? "";
+  if (typeof value !== "string") value = JSON.stringify(value);
+  if (/^[[{]/.test(value.trim())) {
+    try {
+      const words = [];
+      const walk = (node) => {
+        if (typeof node === "string") words.push(node);
+        else if (Array.isArray(node)) node.forEach(walk);
+        else if (node && typeof node === "object") {
+          for (const key of ["title", "text", "content", "user_name", "href"]) if (key in node) walk(node[key]);
+        }
+      };
+      walk(JSON.parse(value));
+      value = words.join(" ");
+    } catch {}
+  }
+  return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function truncate(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+// lark-cli prints local wall-clock time with minute precision ("2026-11-24 11:54").
+function toIso(value) {
+  if (!value) return "";
+  const text = String(value);
+  if (/^\d{10,13}$/.test(text)) return new Date(Number(text.length === 10 ? `${text}000` : text)).toISOString();
+  const parsed = new Date(text.includes("T") ? text : text.replace(" ", "T"));
+  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+}
+
+function cursorFile() {
+  return path.join(clarkHome(), "connectors", "lark-cursors.json");
+}
+
+function readCursors() {
+  const file = cursorFile();
+  if (!fs.existsSync(file)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    fail(`拉取位置文件损坏: ${file}: ${error.message}`);
+  }
+}
+
+function writeCursors(cursors) {
+  const file = cursorFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(cursors, null, 2)}\n`);
+}
+
+function startTime(since, chatId, cursors) {
+  const value = since === true || !since ? "auto" : since;
+  if (value === "auto") {
+    if (cursors[chatId]) return cursors[chatId];
+    return new Date(Date.now() - 7 * 86400_000).toISOString();
+  }
+  const days = /^(\d+)d$/.exec(value);
+  if (days) return new Date(Date.now() - Number(days[1]) * 86400_000).toISOString();
+  const iso = toIso(value);
+  if (!iso) fail(`--since 看不懂: ${value}（用 auto、7d 或 2026-11-20）`);
+  return iso;
+}
+
+function fetchChat(chatId, start) {
+  const json = callLark([
+    "im", "+chat-messages-list", "--as", "user", "--chat-id", chatId, "--start", start,
+    "--order", "asc", "--page-size", "50", "--page-all", "--page-limit", String(MAX_PAGES),
+    "--no-reactions", "--format", "json",
+  ], `群 ${chatId}`);
+  const pagination = json.meta?.pagination;
+  if (pagination && pagination.complete === false && json.data?.has_more) {
+    fail(`群 ${chatId}: 消息超过 ${MAX_PAGES} 页没拉完，请用更近的 --since 分批拉`);
+  }
+  return json.data?.messages || [];
+}
+
+function messageRecord(message, chatId, project) {
+  const text = plainText(message.content);
+  if (!message.message_id || message.deleted || !text) return null;
+  const sender = message.sender?.name || message.sender?.id || "";
+  const time = message.create_time || "";
+  return {
+    type: "source",
+    id: `lark-msg-${message.message_id}`,
+    source_type: "im",
+    title: truncate(`${sender} ${time}：${text}`, 80),
+    locator: message.message_app_link || `lark:im/${chatId}/${message.message_id}`,
+    ...(project ? { project_id: project } : {}),
+    revision: message.update_time || time,
+    summary: truncate(text, SUMMARY_CHARS),
+  };
+}
+
+function docRecord(url, project, title) {
+  const json = callLark(["docs", "+fetch", "--as", "user", "--doc", url, "--doc-format", "markdown", "--format", "json"], `文档 ${url}`);
+  const doc = json.data?.document;
+  if (!doc?.document_id) fail(`文档 ${url}: 返回里没有 document_id`);
+  const content = String(doc.content || "");
+  // The fetched body starts at the first block, not the document name.
+  const name = title || callLark(["api", "GET", `/open-apis/docx/v1/documents/${doc.document_id}`, "--as", "user", "--format", "json"],
+    `文档 ${url} 的标题`).data?.document?.title;
+  if (!name) fail(`文档 ${url}: 读不到标题，可以用 --title 指定`);
+  return {
+    type: "source",
+    id: `lark-doc-${doc.document_id}`,
+    source_type: "doc",
+    title: name,
+    locator: url,
+    ...(project ? { project_id: project } : {}),
+    revision: String(doc.revision_id ?? ""),
+    summary: truncate(plainText(content.replace(/^#+\s+/gm, "")), SUMMARY_CHARS),
+  };
+}
+
+function emit(records, out) {
+  const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : "");
+  if (!out) {
+    process.stdout.write(body);
+    return;
+  }
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+  fs.writeFileSync(out, body);
+}
+
+function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  const { flags } = parseArgs(rest);
+  const project = typeof flags.project === "string" ? flags.project : "";
+  const out = typeof flags.out === "string" ? flags.out : "";
+
+  if (command === "chat") {
+    const chats = list(flags["chat-id"]);
+    if (!chats.length) fail("--chat-id 必填（oc_ 开头，多个用逗号隔开）。查群 ID：lark-cli im +chat-search --query 群名");
+    const cursors = readCursors();
+    const next = { ...cursors };
+    const records = [];
+    for (const chatId of chats) {
+      const messages = fetchChat(chatId, startTime(flags.since, chatId, cursors));
+      for (const message of messages) {
+        const record = messageRecord(message, chatId, project);
+        if (record) records.push(record);
+        const iso = toIso(message.create_time);
+        if (iso && (!next[chatId] || iso > next[chatId])) next[chatId] = iso;
+      }
+      process.stderr.write(`群 ${chatId}: ${messages.length} 条消息\n`);
+    }
+    emit(records, out);
+    // Only advance when the batch landed in a file, so a failed import can be retried.
+    if (out) writeCursors(next);
+    process.stderr.write(`共 ${records.length} 条来源${out ? ` → ${out}` : ""}\n`);
+    return;
+  }
+
+  if (command === "doc") {
+    const docs = list(flags.doc);
+    if (!docs.length) fail("--doc 必填（文档链接，多个用逗号隔开）");
+    if (flags.title && docs.length > 1) fail("--title 只能配一个文档");
+    const records = docs.map((url) => docRecord(url, project, typeof flags.title === "string" ? flags.title : ""));
+    emit(records, out);
+    process.stderr.write(`共 ${records.length} 篇文档${out ? ` → ${out}` : ""}\n`);
+    return;
+  }
+
+  console.log(HELP);
+  if (command && command !== "help" && command !== "--help") process.exitCode = 1;
+}
+
+try {
+  main();
+} catch (error) {
+  if (!(error instanceof LarkError)) throw error;
+  console.error(`clark-lark: ${error.message}`);
+  process.exitCode = 1;
+}

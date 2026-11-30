@@ -1,0 +1,183 @@
+#!/usr/bin/env -S node --no-warnings
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { DEFAULT_CONFIG, VERSION, clarkHome, configPath } = require("../lib/config");
+const { ClarkError, dbPath, fail, openDatabase, transaction } = require("../lib/db");
+const memory = require("../lib/memory");
+const { formatRecall, recall } = require("../lib/recall");
+const { runEval } = require("../lib/eval");
+
+const HELP = `Clark ${VERSION} — 给 AI agent 用的本地工作记忆
+
+用法: clark <命令> [参数]
+
+  init                          在 $CLARK_HOME（默认 ./memory）建库并复制默认配置
+  recall [--deep] [--json] "问题"   取一小包相关事实和判断
+
+  add-project --id ID --title 标题 [--alias a,b] [--stage 阶段]
+  add-person  --id ID --name 名字 [--alias a,b] [--role 角色] [--project id,id]
+  add-source  --id ID --locator 链接或路径 [--type T] [--title 标题] [--project ID] [--summary 摘要]
+  add-fact    --text 事实 --source ID[,ID] [--project ID] [--kind K] [--topic T]
+              [--date YYYY-MM-DD] [--person id,id] [--importance 0-100] [--supersedes FACT_ID]
+  think add   --kind K --text 判断 (--fact ID | --source ID) [--rationale 依据] [--project ID]
+              [--link THOUGHT_ID --relation answers|refines|contradicts|depends_on|related_to]
+              [--supersedes THOUGHT_ID]
+  think update --id THOUGHT_ID --status S [--fact ID] [--source ID]
+  import FILE.jsonl             批量导入（每行一个 {type: project|person|source|fact|thought, ...}）
+  turn --message 消息 --action keep|ignore --reason 理由 [--fact ID] [--thought ID]
+
+  organize                      去重并重建视图
+  normalize-labels              把 kind/topic 归一到配置里的词表
+  eval [--cases FILE]           跑召回回归（默认 $CLARK_HOME/eval_cases.json）
+  doctor | stats
+
+fact kind: ${memory.FACT_KINDS.join(" / ")}
+`;
+
+const BOOLEAN_FLAGS = new Set(["json", "deep"]);
+
+function parseArgs(argv) {
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith("--")) flags[key] = true;
+    else {
+      flags[key] = next;
+      i += 1;
+    }
+  }
+  return { flags, positional };
+}
+
+function required(flags, name) {
+  if (typeof flags[name] !== "string" || !flags[name]) fail(`--${name} is required`);
+  return flags[name];
+}
+
+function print(value) {
+  console.log(JSON.stringify(value, null, 2));
+}
+
+function withDb(fn) {
+  const db = openDatabase();
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+
+function writeThenOrganize(fn) {
+  return withDb((db) => transaction(db, () => {
+    const result = fn(db);
+    memory.organize(db);
+    return result;
+  }));
+}
+
+function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  if (!command || ["help", "-h", "--help"].includes(command)) return process.stdout.write(HELP);
+  if (command === "--version") return console.log(VERSION);
+  const { flags, positional } = parseArgs(rest);
+
+  switch (command) {
+    case "init": {
+      const home = clarkHome();
+      fs.mkdirSync(home, { recursive: true });
+      const localConfig = path.join(home, "config.json");
+      if (!fs.existsSync(localConfig)) fs.copyFileSync(DEFAULT_CONFIG, localConfig);
+      openDatabase(dbPath(), { create: true }).close();
+      return print({ home, database: dbPath(), config: localConfig });
+    }
+    case "recall": {
+      const query = positional.join(" ");
+      if (!query) fail('usage: clark recall "问题"');
+      return withDb((db) => {
+        const result = recall(db, query, { deep: Boolean(flags.deep) });
+        if (flags.json) print(result);
+        else process.stdout.write(formatRecall(result));
+      });
+    }
+    case "add-project":
+      return print({ project: writeThenOrganize((db) => memory.addProject(db, { id: required(flags, "id"), title: required(flags, "title"), aliases: flags.alias, stage: flags.stage })) });
+    case "add-person":
+      return print({ person: writeThenOrganize((db) => memory.addPerson(db, { id: required(flags, "id"), name: required(flags, "name"), aliases: flags.alias, role: flags.role, project_ids: flags.project })) });
+    case "add-source":
+      return print({ source: writeThenOrganize((db) => memory.addSource(db, {
+        id: required(flags, "id"), locator: required(flags, "locator"), source_type: flags.type, title: flags.title,
+        project_id: flags.project, summary: flags.summary, revision: flags.revision, local_path: flags.path,
+      })) });
+    case "add-fact":
+      return print({ fact: writeThenOrganize((db) => memory.addFact(db, {
+        text: required(flags, "text"), source_ids: required(flags, "source"), project_id: flags.project, kind: flags.kind,
+        topic: flags.topic, valid_from: flags.date, person_ids: flags.person, importance: flags.importance, supersedes_id: flags.supersedes,
+      })) });
+    case "think": {
+      const sub = positional[0];
+      if (sub === "add") {
+        const links = flags.link ? [{ id: flags.link, relation: flags.relation }] : [];
+        return print({ thought: writeThenOrganize((db) => memory.addThought(db, {
+          kind: required(flags, "kind"), text: required(flags, "text"), rationale: flags.rationale, project_id: flags.project,
+          topic: flags.topic, fact_ids: flags.fact, source_ids: flags.source, links, supersedes_id: flags.supersedes,
+        })) });
+      }
+      if (sub === "update") {
+        return print(writeThenOrganize((db) => memory.updateThought(db, required(flags, "id"), required(flags, "status"), { fact_ids: flags.fact, source_ids: flags.source })));
+      }
+      return fail("usage: clark think add|update ...");
+    }
+    case "import": {
+      const file = positional[0] || required(flags, "file");
+      return print(withDb((db) => memory.importRecords(db, path.resolve(file))));
+    }
+    case "turn":
+      return print(withDb((db) => memory.recordTurn(db, {
+        message: required(flags, "message"), action: required(flags, "action"), reason: required(flags, "reason"),
+        fact_ids: flags.fact, thought_ids: flags.thought,
+      })));
+    case "organize":
+      return print(withDb((db) => transaction(db, () => memory.organize(db))));
+    case "normalize-labels":
+      return print(withDb((db) => transaction(db, () => ({ normalized: memory.normalizeLabels(db), ...memory.organize(db) }))));
+    case "stats":
+      return print({ home: clarkHome(), config: configPath(), ...withDb((db) => memory.stats(db)) });
+    case "doctor": {
+      const report = withDb((db) => memory.doctor(db));
+      console.log(`Clark doctor: ${report.ok ? "PASS" : "FAIL"} | ${report.stats.active_facts} facts, ${report.stats.sources} sources, ${report.stats.thoughts} thoughts`);
+      for (const issue of report.issues) console.log(`- ${issue.level.toUpperCase()} ${issue.code} (${issue.count || 1}): ${issue.message}`);
+      if (!report.ok) process.exitCode = 1;
+      return;
+    }
+    case "eval": {
+      const file = path.resolve(flags.cases || path.join(clarkHome(), "eval_cases.json"));
+      const report = withDb((db) => runEval(db, file));
+      if (flags.json) return print(report);
+      console.log(`Clark eval: ${report.passed}/${report.total} passed | fact hit ${(report.hit_rate * 100).toFixed(0)}% | avg packet ${report.avg_bytes} bytes`);
+      for (const result of report.results) {
+        console.log(`- ${result.pass ? "PASS" : "FAIL"} ${result.id}: ${result.facts} facts, ${result.bytes} bytes`);
+        for (const c of result.checks.filter((item) => !item.pass)) console.log(`    ! ${c.name}${c.detail ? ` (${c.detail})` : ""}`);
+      }
+      if (report.passed < report.total) process.exitCode = 1;
+      return;
+    }
+    default:
+      return fail(`unknown command: ${command} (run \`clark help\`)`);
+  }
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(`clark: ${error instanceof ClarkError ? error.message : error.stack || error.message}`);
+  process.exit(1);
+}

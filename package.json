@@ -1,0 +1,28 @@
+{
+  "name": "clark-memory",
+  "version": "0.1.0",
+  "description": "给 AI agent 用的本地工作记忆：带来源的事实、和事实分开存的判断、按问题取小包",
+  "license": "MIT",
+  "bin": {
+    "clark": "bin/clark",
+    "clark-lark": "connectors/lark/clark-lark"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "config",
+    "connectors",
+    "skills",
+    "templates",
+    "examples",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "test": "node --test --no-warnings test/*.test.js",
+    "demo": "CLARK_HOME=./demo-memory bin/clark init && CLARK_HOME=./demo-memory bin/clark import examples/demo.jsonl && CLARK_HOME=./demo-memory bin/clark eval --cases examples/eval_cases.json"
+  },
+  "author": "YuLackContext"
+}

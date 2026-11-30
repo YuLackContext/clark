@@ -1,0 +1,40 @@
+{
+  "topics": [
+    { "id": "clark", "label": "Clark", "pattern": "(clark|memory[ _]system|recall|context[ _]view)", "label_only": true },
+    { "id": "product", "label": "产品", "pattern": "(需求|prd|功能|feature|用户故事|范围|scope)" },
+    { "id": "engineering", "label": "研发", "pattern": "(架构|接口|api|bug|性能|部署|代码|技术方案|engineering)" },
+    { "id": "design", "label": "设计", "pattern": "(设计稿|交互|视觉|ui|ux|原型)" },
+    { "id": "data", "label": "数据", "pattern": "(数据|指标|埋点|看板|dashboard|ab\\s*实验|metric)" },
+    { "id": "evaluation", "label": "评测", "pattern": "(评测|benchmark|badcase|测试集|准确率|eval)" },
+    { "id": "schedule", "label": "排期", "pattern": "(排期|deadline|上线|发布|里程碑|提测|灰度|release|milestone)" },
+    { "id": "customer", "label": "用户反馈", "pattern": "(客户|用户反馈|投诉|访谈|customer|feedback)" },
+    { "id": "org", "label": "组织", "pattern": "(组织|团队|负责人|owner|汇报|team)" },
+    { "id": "general", "label": "通用" }
+  ],
+  "intents": {
+    "evidence": "(原文|引用|证据|依据|哪条消息|谁说|怎么说|原话|出处|quote|source)",
+    "freshness": "(最新|今天|刚刚|近期|当前|现在|截至|latest|today|current)",
+    "strict_freshness": "(最新|今天|刚刚|截至|latest|today)",
+    "deep": "(全面|深入|系统性|所有相关|完整分析|找遗漏|穷尽|thorough|comprehensive)",
+    "capture": "(记一下|存一下|记录到|写入记忆|remember this|note this)",
+    "memory_system": "(clark|记忆系统|召回|recall|memory system)",
+    "growth": "(成长|复盘|能力缺口|retro|growth)",
+    "project_work": "(prd|需求文档|方案|评审|验收|埋点|灰度|上线|排期|spec|design doc)",
+    "meeting": "(会议|纪要|周会|日会|复盘会|meeting|minutes)",
+    "people": "(谁负责|负责人|owner|同事|团队|汇报线|协作|who owns)"
+  },
+  "focus_kinds": [
+    { "kind": "risk", "pattern": "(风险|阻塞|依赖|隐患|risk|blocker)" },
+    { "kind": "decision", "pattern": "(决策|决定|口径|为什么选|选型|decision|why did we)" },
+    { "kind": "status", "pattern": "(进展|状态|做到哪|怎么样了|status|progress)" },
+    { "kind": "task", "pattern": "(待办|下一步|谁来做|todo|next step)" },
+    { "kind": "metric", "pattern": "(指标|数据|通过率|成功率|metric)" }
+  ],
+  "quality_checklists": [
+    { "pattern": "(ai|模型|agent|llm|rag)", "items": ["用户问题", "权限安全", "效果评测", "badcase", "成本/延迟", "上线指标"] },
+    { "pattern": "(prd|需求|spec)", "items": ["用户问题", "范围", "主流程", "异常状态", "验收", "指标/灰度"] },
+    { "items": ["事实", "决策", "风险", "Owner", "时间", "待确认"] }
+  ],
+  "growth": { "enabled": false },
+  "freshness_hours": { "normal": 72, "strict": 24 }
+}

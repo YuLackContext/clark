@@ -1,0 +1,8 @@
+# Your memory is data, not code. Never commit it.
+memory/
+demo-memory/
+*.db
+*.db-wal
+*.db-shm
+node_modules/
+.DS_Store

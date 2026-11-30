@@ -1,0 +1,19 @@
+{"type":"project","id":"expense-app","title":"报销 App 改版","aliases":["报销","expense"],"stage":"开发中"}
+{"type":"project","id":"search-v2","title":"站内搜索 v2","aliases":["搜索","search"],"stage":"评审"}
+{"type":"person","id":"zhangsan","name":"张三","aliases":["三哥"],"role":"报销 App 研发负责人","project_ids":["expense-app"]}
+{"type":"person","id":"lisi","name":"李四","role":"搜索算法","project_ids":["search-v2"]}
+{"type":"source","id":"demo-prd-expense","source_type":"doc","title":"报销 App 改版 PRD v3","locator":"https://example.com/docs/expense-prd-v3","project_id":"expense-app","revision":"v3"}
+{"type":"source","id":"demo-meeting-1104","source_type":"meeting","title":"报销改版周会 11-04 纪要","locator":"https://example.com/minutes/expense-1104","project_id":"expense-app"}
+{"type":"source","id":"demo-meeting-1118","source_type":"meeting","title":"报销改版周会 11-18 纪要","locator":"https://example.com/minutes/expense-1118","project_id":"expense-app"}
+{"type":"source","id":"demo-chat-1120","source_type":"im","title":"报销项目群 11-20","locator":"chat:demo-expense-group/msg-1120","project_id":"expense-app"}
+{"type":"source","id":"demo-search-review","source_type":"doc","title":"搜索 v2 方案评审","locator":"https://example.com/docs/search-v2-review","project_id":"search-v2"}
+{"type":"fact","project_id":"expense-app","kind":"summary","topic":"product","valid_from":"2026-11-01","text":"报销 App 改版的目标是把一次报销从平均 6 步减到 3 步，首期只覆盖差旅和餐饮两类。","source_ids":["demo-prd-expense"]}
+{"type":"fact","project_id":"expense-app","kind":"decision","topic":"product","valid_from":"2026-11-04","text":"发票识别首期用第三方 OCR，不自研；识别失败时让用户手动补填金额和日期。","source_ids":["demo-meeting-1104"],"person_ids":["zhangsan"]}
+{"type":"fact","project_id":"expense-app","kind":"scope","topic":"product","valid_from":"2026-11-04","text":"首期不做跨币种报销，海外差旅仍走旧流程。","source_ids":["demo-meeting-1104"]}
+{"type":"fact","project_id":"expense-app","kind":"risk","topic":"engineering","valid_from":"2026-11-18","text":"财务系统的审批接口还没有测试环境，联调可能推迟一周，张三在跟财务确认。","source_ids":["demo-meeting-1118"],"person_ids":["zhangsan"]}
+{"type":"fact","project_id":"expense-app","kind":"plan","topic":"schedule","valid_from":"2026-11-18","text":"计划 12-09 提测，12-16 灰度 10% 员工。","source_ids":["demo-meeting-1118"]}
+{"type":"fact","project_id":"expense-app","kind":"metric","topic":"data","valid_from":"2026-11-18","text":"上线判断看两个指标：单次报销平均耗时、OCR 一次识别成功率，后者目标 90%。","source_ids":["demo-meeting-1118"]}
+{"type":"fact","project_id":"expense-app","kind":"status","topic":"engineering","valid_from":"2026-11-20","ref":"ocr-status","text":"OCR 接入已完成，内部测试 200 张发票一次识别成功率 86%，主要失败在手写发票。","source_ids":["demo-chat-1120"]}
+{"type":"fact","project_id":"search-v2","kind":"decision","topic":"engineering","valid_from":"2026-11-12","text":"搜索 v2 先上关键词加向量的混合召回，排序模型下季度再换。","source_ids":["demo-search-review"],"person_ids":["lisi"]}
+{"type":"fact","project_id":"search-v2","kind":"risk","topic":"evaluation","valid_from":"2026-11-12","text":"现有评测集只有 300 条 query，覆盖不到长尾问题，评审要求先补到 1000 条再定上线。","source_ids":["demo-search-review"]}
+{"type":"thought","project_id":"expense-app","kind":"decision_rule","text":"第三方能力的成功率没到上线目标时，先看失败集中在哪一类，能用产品兜底的不急着换供应商。","rationale":"OCR 失败主要在手写发票，手动补填可以兜住。","fact_refs":["ocr-status"]}
